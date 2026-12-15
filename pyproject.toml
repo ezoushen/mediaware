@@ -3,7 +3,7 @@ requires = ["setuptools>=70.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "llm-media-bridge"
+name = "mediaware"
 version = "0.1.0.dev0"
 description = "Opt-in media conversion for text and vision chat models"
 requires-python = ">=3.11"

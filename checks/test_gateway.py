@@ -2,10 +2,12 @@
 
 import asyncio
 import json
+import os
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.util import find_spec
 from threading import Event, Thread
+from unittest.mock import patch
 
 if not all(find_spec(name) for name in ("httpx", "starlette", "uvicorn")):
     raise unittest.SkipTest("Install the gateway extra to run HTTP checks")
@@ -13,7 +15,18 @@ if not all(find_spec(name) for name in ("httpx", "starlette", "uvicorn")):
 import httpx
 
 from checks.test_bridge import Provider, parts, request
-from llm_media_bridge.gateway import create_app
+from llm_media_bridge.gateway import create_app, main
+
+
+class LauncherTests(unittest.TestCase):
+    def test_loopback_default_and_container_binding(self):
+        env = dict(DOCLING_URL="http://docling:5001", UPSTREAM="http://engine:8000", MEDIA_MODEL="test")
+        with patch.dict(os.environ, env, clear=True), patch("uvicorn.run") as run:
+            main()
+            self.assertEqual(run.call_args.kwargs, {"host": "127.0.0.1", "port": 8090})
+            os.environ.update(GATEWAY_HOST="0.0.0.0", GATEWAY_PORT="9000")
+            main()
+            self.assertEqual(run.call_args.kwargs, {"host": "0.0.0.0", "port": 9000})
 
 
 class GatewayTests(unittest.IsolatedAsyncioTestCase):

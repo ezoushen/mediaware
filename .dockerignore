@@ -1,0 +1,6 @@
+**
+!pyproject.toml
+!llm_media_bridge/
+llm_media_bridge/*
+!llm_media_bridge/*.py
+!docker/docling_server.py

@@ -75,7 +75,7 @@ def create_app(*, upstream, model, provider_factory, max_images=0):
 
 
 def main():
-    """Serve a private loopback endpoint using the configured Docling service."""
+    """Run the gateway on loopback unless the deployment selects a bind address."""
     import os
 
     import uvicorn
@@ -86,7 +86,8 @@ def main():
         app = create_app(upstream=os.environ["UPSTREAM"], model=os.environ["MEDIA_MODEL"],
                          provider_factory=lambda: DoclingProvider(client, asr_preset=os.getenv("ASR_PRESET")),
                          max_images=int(os.getenv("MEDIA_MAX_IMAGES", "0")))
-        uvicorn.run(app, host="127.0.0.1", port=int(os.getenv("GATEWAY_PORT", "8090")))
+        uvicorn.run(app, host=os.getenv("GATEWAY_HOST", "127.0.0.1"),
+                    port=int(os.getenv("GATEWAY_PORT", "8090")))
 
 
 if __name__ == "__main__":

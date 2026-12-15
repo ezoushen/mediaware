@@ -1,0 +1,40 @@
+name: mediaware
+services:
+  gateway:
+    build:
+      context: .
+      target: gateway
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8090}:8090"
+    environment:
+      UPSTREAM: ${UPSTREAM:-http://host.docker.internal:11434}
+      MEDIA_MODEL: ${MEDIA_MODEL:-qwen3.5:4b}
+      MEDIA_MAX_IMAGES: ${MEDIA_MAX_IMAGES:-0}
+      DOCLING_URL: ${DOCLING_URL:-http://docling:5001}
+      ASR_PRESET: ${ASR_PRESET:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      docling:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8090), 2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+  docling:
+    build:
+      context: .
+      target: docling
+    volumes:
+      - models:/home/docling/.cache
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/ready', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5m
+      retries: 12
+
+volumes:
+  models:

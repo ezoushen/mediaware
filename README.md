@@ -1,14 +1,50 @@
-# LLM Media Bridge
+# Mediaware
 
-Send a PDF, WAV or MP4 to a chat model through one OpenAI-compatible endpoint. The bridge replaces attachments with page text and timestamped speech. A vision model can also receive embedded pictures and sampled video frames.
+Ask a chat model about a PDF, WAV or MP4 through one OpenAI-compatible endpoint. Mediaware sends the model page text and timestamped speech. A vision model can also receive embedded pictures and sampled video frames.
 
 For example, a text model can answer *“What did the speaker say at the start?”* A vision model can also answer *“Which side of the screen was the red square on?”* The model server receives ordinary chat content. It never has to decode the MP4.
 
 | If you want to… | Use |
 | --- | --- |
-| Keep your model server unchanged | [Run the gateway](#run-the-gateway) |
+| Start the gateway and Docling together | [Use Docker Compose](#start-with-docker-compose) |
+| Run the gateway in a Python environment | [Run the gateway](#run-the-gateway) |
 | Select models and callers inside a Python service | [Embed the bridge](#embed-in-an-existing-server) |
 | Upload once and read a page or time range later | [Stage media for an agent](#stage-media-for-an-agent) |
+
+## Start with Docker Compose
+
+Run your model server on the host. [Compose](compose.yaml) starts Mediaware and a CPU version of Docling Serve with FFmpeg. Only the gateway publishes a port, on `127.0.0.1:8090`. Keep it local because the gateway has no caller authentication.
+
+With Ollama running, use these commands from the checkout.
+
+```sh
+ollama pull qwen3.5:4b
+docker compose up --build -d --wait
+curl -fsS http://127.0.0.1:8090/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"qwen3.5:4b","messages":[{"role":"user","content":"Which planet is known as the red planet? One word."}]}'
+```
+
+The answer should include **Mars**. The first build can take several minutes. Use `docker compose logs -f docling` to follow startup. For a PDF, WAV or MP4, see [Ask about a file](#3-ask-about-a-file). Install `httpx` if you run the Python example on the host.
+
+The bundled [Docling server](docker/docling_server.py) reads selectable PDF text and embedded pictures. For scanned pages, use an external Docling instance with OCR. On the first audio or video request, Docling downloads Whisper Tiny. If that takes longer than the conversion deadline, retry after the download finishes.
+
+By default Mediaware sends text and transcripts. To include pictures and video frames, run `MEDIA_MAX_IMAGES=8 docker compose up -d --wait`. For another engine, set its origin and exact served model ID in the same command. For example, with the [vLLM configuration below](#1-start-the-services), run
+
+```sh
+UPSTREAM=http://host.docker.internal:8000 MEDIA_MODEL=bridge-vllm MEDIA_MAX_IMAGES=8 \
+  docker compose up --build -d --wait
+```
+
+For TensorFold use `UPSTREAM=http://host.docker.internal:8080` and `MEDIA_MODEL=vision-tensorfold`. The model server must be reachable from the container. On Linux a host service bound only to loopback may need a private interface reachable from Docker. Leave `/v1` off `UPSTREAM`.
+
+If you already run Docling, start just the gateway with your Docling origin.
+
+```sh
+DOCLING_URL=http://host.docker.internal:5001 docker compose up --build -d --wait --no-deps gateway
+```
+
+Run `docker compose down` to stop both services. The named volume keeps downloaded models for the next start.
 
 ## Run the gateway
 
@@ -73,6 +109,7 @@ python -m llm_media_bridge.gateway
 | `MEDIA_MAX_IMAGES` | Defaults to `0` for text and transcripts. A positive value enables pictures and frames. It limits the total images in a converted request, including history. Excess images cause an error. |
 | `ASR_PRESET` | Optional name of a speech preset configured on Docling Serve. Omit it to use the server default. |
 | `GATEWAY_PORT` | Defaults to `8090`. Use a separate process and port for each additional model. |
+| `GATEWAY_HOST` | Native Python defaults to `127.0.0.1`. The Docker image listens on all container interfaces so Compose can forward the local port. |
 
 ### 3. Ask about a file
 
