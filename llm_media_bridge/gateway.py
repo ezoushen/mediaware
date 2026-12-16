@@ -16,15 +16,19 @@ def _error(status, message):
     return JSONResponse({"error": {"message": message}}, status)
 
 
-def create_app(*, upstream, model, provider_factory, max_images=0):
+def create_app(*, upstream, model, provider_factory, max_images=0,
+               api_key=None, api_key_header="Authorization"):
     """Build an ASGI app for one model. The factory supplies a provider per request."""
-    origin = httpx.URL(upstream)
-    if (origin.scheme not in ("http", "https") or not origin.host or origin.userinfo
-            or origin.raw_path != b"/" or origin.fragment):
-        raise ValueError("Expected an HTTP(S) origin without a path or credentials")
+    base = httpx.URL(upstream)
+    if (base.scheme not in ("http", "https") or not base.host or base.userinfo
+            or base.fragment):
+        raise ValueError("Expected an HTTP(S) origin or base URL without credentials or fragment")
     if not model.strip() or max_images < 0:
         raise ValueError("Expected a model ID and a nonnegative image limit")
-    url = origin.join("/v1/chat/completions")
+    if api_key and (not api_key_header.strip() or any(c in api_key_header for c in "\r\n:")):
+        raise ValueError("Expected a valid upstream API key header name")
+    prefix = base.path.rstrip("/") or "/v1"
+    url = base.copy_with(path=prefix + "/chat/completions")
 
     def resolve(scope, name):
         if name != model:
@@ -41,7 +45,12 @@ def create_app(*, upstream, model, provider_factory, max_images=0):
         if not isinstance(body, dict) or body.get("model") != model:
             return await _error(400, "Expected the configured model")(scope, receive, send)
         headers = {"content-type": "application/json"}
-        if auth := request.headers.get("authorization"):
+        if api_key:
+            value = api_key
+            if api_key_header.lower() == "authorization" and " " not in api_key.strip():
+                value = f"Bearer {api_key}"
+            headers[api_key_header] = value
+        elif auth := request.headers.get("authorization"):
             headers["authorization"] = auth
         async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
             outgoing = client.build_request("POST", url, content=raw, headers=headers)
@@ -85,7 +94,9 @@ def main():
     with httpx.Client(base_url=os.environ["DOCLING_URL"], timeout=15, trust_env=False) as client:
         app = create_app(upstream=os.environ["UPSTREAM"], model=os.environ["MEDIA_MODEL"],
                          provider_factory=lambda: DoclingProvider(client, asr_preset=os.getenv("ASR_PRESET")),
-                         max_images=int(os.getenv("MEDIA_MAX_IMAGES", "0")))
+                         max_images=int(os.getenv("MEDIA_MAX_IMAGES", "0")),
+                         api_key=os.getenv("UPSTREAM_API_KEY") or None,
+                         api_key_header=os.getenv("UPSTREAM_API_KEY_HEADER") or "Authorization")
         uvicorn.run(app, host=os.getenv("GATEWAY_HOST", "127.0.0.1"),
                     port=int(os.getenv("GATEWAY_PORT", "8090")))
 

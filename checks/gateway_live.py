@@ -18,12 +18,18 @@ from checks.live import (ApiAsrOptions, NativePdfPipeline, NativePdfPipelineOpti
 
 
 @contextmanager
-def gateway(work, origin, model, docling, images):
+def gateway(work, origin, model, docling, images, api_key=None, api_key_header=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     env = dict(os.environ, UPSTREAM=origin, MEDIA_MODEL=model, DOCLING_URL=docling,
                MEDIA_MAX_IMAGES=str(images), ASR_PRESET="local", GATEWAY_PORT=str(port))
+    env.pop("UPSTREAM_API_KEY", None)
+    env.pop("UPSTREAM_API_KEY_HEADER", None)
+    if api_key:
+        env["UPSTREAM_API_KEY"] = api_key
+    if api_key_header:
+        env["UPSTREAM_API_KEY_HEADER"] = api_key_header
     env.pop("PYTHONPATH", None)
     python = os.environ.get("GATEWAY_PYTHON", sys.executable)
     with subprocess.Popen([python, "-m", "llm_media_bridge.gateway"], env=env, cwd=work) as proc:
@@ -92,10 +98,27 @@ def exercise(client, model, work, images):
     print("REJECT", model, error.status_code)
 
 
+def models_url(origin):
+    base = httpx.URL(origin)
+    prefix = base.path.rstrip("/") or "/v1"
+    return base.copy_with(path=prefix + "/models")
+
+
+def auth_headers(target):
+    api_key = target.get("api_key")
+    if not api_key:
+        return {}
+    header = target.get("api_key_header", "Authorization")
+    value = api_key
+    if header.lower() == "authorization" and " " not in api_key.strip():
+        value = f"Bearer {api_key}"
+    return {header: value}
+
+
 def main():
     targets = [json.loads(Path(name).read_text()) for name in sys.argv[1:]]
     if not targets:
-        raise SystemExit("Pass a JSON file with origin, model and optional max_images for each running engine")
+        raise SystemExit("Pass a JSON file with origin, model and optional max_images, api_key for each engine")
     with tempfile.TemporaryDirectory() as tmp, serve(speech) as url:
         work = Path(tmp)
         fixtures(work)
@@ -108,10 +131,13 @@ def main():
             for target in targets:
                 origin, model = target["origin"], target["model"]
                 images = target.get("max_images", 0)
-                models = httpx.get(origin + "/v1/models", trust_env=False).raise_for_status().json()
+                models = httpx.get(models_url(origin), headers=auth_headers(target),
+                                   trust_env=False).raise_for_status().json()
                 assert any(entry["id"] == model for entry in models["data"])
                 print("ENGINE", origin, model, "max_images", images)
-                with gateway(work, origin, model, docling, images) as client:
+                with gateway(work, origin, model, docling, images,
+                             api_key=target.get("api_key"),
+                             api_key_header=target.get("api_key_header")) as client:
                     exercise(client, model, work, images)
 
 

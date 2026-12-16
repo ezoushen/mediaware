@@ -7,13 +7,13 @@ python -m pip install '.[gateway]' 'mcp==1.30.0'
 python -m unittest discover -s checks
 ```
 
-## Reproduce the three-engine check
+## Reproduce the engine check
 
-The [live check](../checks/gateway_live.py) runs against one or more loopback engines that accept requests without an API key. It starts its own gateway, Docling and speech listeners. It tests native PDF extraction and local MLX Whisper. OCR and general model accuracy are outside its scope.
+The [live check](../checks/gateway_live.py) runs against one or more engines. It starts its own gateway, Docling and speech listeners. It tests native PDF extraction and local MLX Whisper. OCR and general model accuracy are outside its scope.
 
-Use Apple silicon, Python 3.12, uv, FFmpeg with libx264 and the macOS Samantha voice. Export `ASR_MODEL` as the path to a local Breeze-ASR-25-mlx directory. The engine examples use Ollama 0.40.22, vLLM 0.35.0 with Metal and TensorFold 1.4.3.
+Use Apple silicon, Python 3.12, uv, FFmpeg with libx264 and the macOS Samantha voice. Export `ASR_MODEL` as the path to a local Breeze-ASR-25-mlx directory. Each target JSON file contains `origin` (an origin or base URL), `model`, and optional `max_images`, `api_key` and `api_key_header` (default `Authorization`). Start each engine from its page in the [engine matrix](engines.md). The documented references use Ollama 0.40.22, vLLM 0.35.0 with Metal and TensorFold 1.4.3.
 
-To check text-only conversion, set `LFM` to the LFM2.5-1.2B-Instruct Q4_K_M GGUF file and `LFM3` to the LFM3-1.7B-MLX-4bit directory. Start vLLM with the [gateway guide](gateway.md). With Ollama running, import the text model. Stop the TensorFold vision example before reusing port 8080 for its text model.
+To check text-only conversion, set `LFM` to the LFM2.5-1.2B-Instruct Q4_K_M GGUF file and `LFM3` to the LFM3-1.7B-MLX-4bit directory. Start vLLM with the [vLLM page](engines/vllm.md). With Ollama running, import the text model. Stop the TensorFold vision example before reusing port 8080 for its text model.
 
 ```sh
 mkdir -p .scratch
@@ -36,8 +36,8 @@ echo '{"origin":"http://127.0.0.1:8000","model":"bridge-vllm","max_images":8}' >
   .scratch/ollama.json .scratch/tensorfold.json .scratch/vllm.json .scratch/vision.json
 ```
 
-Each target must answer Mars in ordinary chat, Lisbon and Juniper from different PDF pages, pineapple from WAV and MP4 speech, and banana from the second half of a longer WAV. The vision target must also identify the blue frame. The check requires completed streams and HTTP 400 for a malformed file.
+Each target must answer Mars in ordinary chat, Lisbon and Juniper from different PDF pages, pineapple from WAV and MP4 speech, and banana from the second half of a longer WAV. The vision target must also identify the blue frame. The check requires completed streams and HTTP 400 for a malformed file. For an engine with an API key or a base URL path, add `"api_key"` (and `"api_key_header"` when it is not `Authorization`) or put the base URL in `origin`. See the [llama.cpp](engines/llamacpp.md) and [MLX](engines/mlx.md) pages for those engine setups.
 
 ## Check frame order
 
-For video on Ollama and TensorFold, use the [vision settings](gateway.md) and the [MP4 example](attachments.md). For a stronger check, create a 16-second clip that switches from red to blue at 8 seconds. Reverse the scenes without changing the audio. With frames sampled at 0 and 10 seconds, the answers should change from “red, blue” to “blue, red” while the transcript stays the same.
+For video on Ollama and TensorFold, use the [vision settings](engines.md) and the [MP4 example](attachments.md). For a stronger check, create a 16-second clip that switches from red to blue at 8 seconds. Reverse the scenes without changing the audio. With frames sampled at 0 and 10 seconds, the answers should change from “red, blue” to “blue, red” while the transcript stays the same.

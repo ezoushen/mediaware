@@ -21,12 +21,18 @@ from llm_media_bridge.gateway import create_app, main
 class LauncherTests(unittest.TestCase):
     def test_loopback_default_and_container_binding(self):
         env = dict(DOCLING_URL="http://docling:5001", UPSTREAM="http://engine:8000", MEDIA_MODEL="test")
-        with patch.dict(os.environ, env, clear=True), patch("uvicorn.run") as run:
+        with (patch.dict(os.environ, env, clear=True), patch("uvicorn.run") as run,
+              patch("llm_media_bridge.gateway.create_app") as create):
             main()
             self.assertEqual(run.call_args.kwargs, {"host": "127.0.0.1", "port": 8090})
-            os.environ.update(GATEWAY_HOST="0.0.0.0", GATEWAY_PORT="9000")
+            self.assertIsNone(create.call_args.kwargs["api_key"])
+            self.assertEqual(create.call_args.kwargs["api_key_header"], "Authorization")
+            os.environ.update(GATEWAY_HOST="0.0.0.0", GATEWAY_PORT="9000",
+                              UPSTREAM_API_KEY="secret", UPSTREAM_API_KEY_HEADER="api-key")
             main()
             self.assertEqual(run.call_args.kwargs, {"host": "0.0.0.0", "port": 9000})
+            self.assertEqual(create.call_args.kwargs["api_key"], "secret")
+            self.assertEqual(create.call_args.kwargs["api_key_header"], "api-key")
 
 
 class GatewayTests(unittest.IsolatedAsyncioTestCase):
@@ -111,11 +117,55 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()["error"]["message"], "Model server unavailable")
 
     async def test_configuration(self):
-        for settings in ({"max_images": -1}, {"model": ""}, {"upstream": "http://engine/v1"},
-                         {"upstream": "http://engine?redirect=yes"}, {"upstream": "engine"}):
+        for settings in ({"max_images": -1}, {"model": ""}, {"upstream": "http://engine#fragment"},
+                         {"upstream": "http://user:pass@engine"}, {"upstream": "engine"},
+                         {"api_key": "secret", "api_key_header": ""},
+                         {"api_key": "secret", "api_key_header": "Bad\r\nHeader"}):
             with self.subTest(settings=settings), self.assertRaises(ValueError):
                 create_app(**{"upstream": self.origin, "model": "test",
                               "provider_factory": Provider, **settings})
+
+    async def test_base_url_paths_and_query(self):
+        cases = [
+            (self.origin, "/v1/chat/completions"),
+            (self.origin + "/", "/v1/chat/completions"),
+            (self.origin + "/v1", "/v1/chat/completions"),
+            (self.origin + "/v1/", "/v1/chat/completions"),
+            (self.origin + "/v1beta/openai", "/v1beta/openai/chat/completions"),
+            (self.origin + "/openai/deployments/d?api-version=2024-10-21",
+             "/openai/deployments/d/chat/completions?api-version=2024-10-21"),
+        ]
+        for upstream, expected in cases:
+            with self.subTest(upstream=upstream):
+                self.calls.clear()
+                app = create_app(upstream=upstream, model="test", provider_factory=lambda: self.provider)
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                             base_url="http://gateway") as client:
+                    response = await client.post("/v1/chat/completions", json=request("Hello"))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.calls[0][0], expected)
+
+    async def test_upstream_auth(self):
+        async def send(settings, headers):
+            self.calls.clear()
+            app = create_app(upstream=self.origin, model="test",
+                             provider_factory=lambda: self.provider, **settings)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url="http://gateway") as client:
+                response = await client.post("/v1/chat/completions", json=request("Hello"), headers=headers)
+            self.assertEqual(response.status_code, 200)
+            return self.calls[0][1]
+
+        headers = await send({}, {"authorization": "Bearer client"})
+        self.assertEqual(headers["authorization"], "Bearer client")
+        headers = await send({"api_key": "server-secret"}, {"authorization": "Bearer client"})
+        self.assertEqual(headers["authorization"], "Bearer server-secret")
+        headers = await send({"api_key": "Bearer already"}, {})
+        self.assertEqual(headers["authorization"], "Bearer already")
+        headers = await send({"api_key": "azure-key", "api_key_header": "api-key"},
+                             {"authorization": "Bearer client"})
+        self.assertEqual(headers["api-key"], "azure-key")
+        self.assertNotIn("authorization", headers)
 
     async def test_ambiguous_content_type_never_forwards_raw_media(self):
         headers = [("content-type", "application/json"), ("content-type", "text/plain")]
